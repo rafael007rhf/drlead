@@ -1,0 +1,143 @@
+// Prisma schema — DrLead AI
+// Stack: Prisma 5 + PostgreSQL 15 (ver CLAUDE.md)
+// Docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────────────────────
+// ENUMS  (conforme Tech doc)
+// ─────────────────────────────────────────────────────────────
+
+// Classificação / posição do lead no funil.
+// Espelha as listas do Trello (TRELLO_LIST_*).
+enum LeadStatus {
+  NOVO
+  QUALIFICACAO
+  QUENTE
+  MORNO
+  FRIO
+  VISITA_AGENDADA
+}
+
+// Autor de cada mensagem na conversa.
+enum AutorMensagem {
+  LEAD
+  IA
+  CORRETOR
+}
+
+// ─────────────────────────────────────────────────────────────
+// MODELS
+// ─────────────────────────────────────────────────────────────
+
+model Lead {
+  id           String     @id @default(cuid())
+  nome         String? // coletado em COLETA_NOME → nulo no início
+  telefone     String     @unique // identidade do lead (WhatsApp); base do lock por telefone
+  email        String?
+  origem       String? // de onde veio o lead (campanha, site, etc.)
+  status       LeadStatus @default(NOVO)
+  score        Int        @default(0)
+  estadoAtual  String     @default("INICIO") // estado da máquina de estados (INICIO, COLETA_NOME, ...)
+  aiAtivo      Boolean    @default(true) // false quando o corretor assume; IA não responde
+  consentidoEm DateTime? // LGPD: timestamp do consentimento
+  empreendimento String? // empreendimento de interesse (escalar; ver nota no resumo)
+  trelloCardId String? // id do card no Trello (setado na classificação)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  // Relações
+  conversas    Conversa[]
+  qualificacao Qualificacao?
+  resumoIA     ResumoIA?
+  eventos      EventoFunil[]
+
+  @@index([status])
+}
+
+model Conversa {
+  id          String        @id @default(cuid())
+  leadId      String
+  lead        Lead          @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  autor       AutorMensagem
+  conteudo    String
+  waMessageId String?       @unique // idempotência do webhook 360dialog
+  createdAt   DateTime      @default(now())
+
+  @@index([leadId])
+}
+
+model Qualificacao {
+  id             String   @id @default(cuid())
+  leadId         String   @unique
+  lead           Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  // Qualificação financeira (por proxies — nunca CPF/renda)
+  entrada        String? // capacidade de entrada (proxy)
+  financiamento  String? // intenção de financiar (proxy)
+  formaPagamento String? // à vista / financiado / FGTS
+  credito        String? // situação de crédito (proxy, nunca "restrição")
+
+  // Qualificação prática
+  urgencia       String? // prazo / urgência de compra
+  interesse      String? // o que despertou interesse / nível
+  cidade         String?
+  quartos        Int? // nº de quartos desejado
+  finalidade     String? // moradia / investimento
+
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
+model ResumoIA {
+  id        String   @id @default(cuid())
+  leadId    String   @unique
+  lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  resumo    String // resumo do lead para o corretor
+  objecoes  String[] // objeções levantadas pelo lead
+  ganchos   String[] // ganchos de venda
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model EventoFunil {
+  id        String   @id @default(cuid())
+  leadId    String
+  lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  tipo      String // tipo do evento (ex: CLASSIFICADO, VISITA_AGENDADA)
+  origem    String // origem do evento (ex: SISTEMA, TRELLO, WEBHOOK)
+  metadata  Json? // payload arbitrário do evento
+  createdAt DateTime @default(now())
+
+  @@index([leadId])
+}
+
+model Usuario {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  nome      String
+  role      String   @default("CORRETOR")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Empreendimento {
+  id           String   @id @default(cuid())
+  nome         String
+  descricao    String?
+  tipologias   String? // tipologias disponíveis (texto livre, ex: "2 e 3 dormitórios")
+  precoAPartir String? // preço público "a partir de" (texto, ex: "R$ 420.000")
+  localizacao  String?
+  decoradoEnd  String? // endereço do decorado (destino das visitas)
+  faq          Json? // perguntas frequentes (alimenta o system prompt)
+  ativo        Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
